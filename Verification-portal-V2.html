@@ -2068,10 +2068,27 @@ function extractHolderList(profile) {
   return holders;
 }
  
-/** RAW ACCOUNTS (NO IGNOSIS) – extract from analyticsData=false response; do not treat transaction arrays as accounts */
+/** RAW ACCOUNTS (NO IGNOSIS) – extract from analyticsData=false response; collect from all paths and merge by link_reference_number/uuid so summary + profile data are combined */
 function extractRawAccounts(rawData) {
   const isTransactionLike = (o) => o && typeof o === 'object' && (o.transactionTimestamp != null || (o.amount != null && o.valueDate != null));
   const toArray = (v) => Array.isArray(v) ? v : v != null && typeof v === 'object' ? [v] : [];
+  const getAccountKey = (obj) => {
+    if (!obj || typeof obj !== 'object') return null;
+    return pickFirst(
+      obj.link_reference_number,
+      obj.linkReferenceNumber,
+      obj.linkedAccRef,
+      obj.linkedAccReference,
+      obj.linkedAccountReference,
+      obj.linkReferencenumber,
+      obj.linkreferencenumber,
+      obj.uuid,
+      obj.accountNumber,
+      obj.accountNo,
+      obj.accNumber,
+      obj.number
+    ) || null;
+  };
   const candidates = [
     rawData?.accounts,
     rawData?.bankAccounts,
@@ -2087,25 +2104,52 @@ function extractRawAccounts(rawData) {
     rawData?.profiles,
     rawData?.summary ? toArray(rawData.summary) : null,
     rawData?.accountSummary ? toArray(rawData.accountSummary) : null,
+    rawData?.data?.profile ? toArray(rawData.data.profile) : null,
+    rawData?.data?.profiles,
     rawData?.data?.summary ? toArray(rawData.data.summary) : null,
     Array.isArray(rawData) && rawData.length > 0 && !isTransactionLike(rawData[0]) ? rawData : null
   ];
-  const firstArray = candidates.find(arr => Array.isArray(arr) && arr.length > 0);
-  return firstArray || [];
+  const merged = {};
+  const keyOrder = [];
+  candidates.forEach(arr => {
+    if (!Array.isArray(arr) || arr.length === 0 || isTransactionLike(arr[0])) return;
+    arr.forEach((item, idx) => {
+      if (!item || typeof item !== 'object') return;
+      let key = getAccountKey(item);
+      if (!key) key = '__idx_' + keyOrder.length + '_' + idx;
+      if (!merged[key]) {
+        merged[key] = {};
+        keyOrder.push(key);
+      }
+      const existing = merged[key];
+      merged[key] = { ...existing, ...item };
+      if (item.summary && typeof item.summary === 'object') {
+        merged[key].summary = { ...(existing.summary || {}), ...item.summary };
+      }
+      if (item.Summary && typeof item.Summary === 'object') {
+        merged[key].summary = { ...(merged[key].summary || {}), ...item.Summary };
+      }
+      if (item.misc && typeof item.misc === 'object') {
+        merged[key].misc = { ...(existing.misc || {}), ...item.misc };
+      }
+    });
+  });
+  return keyOrder.map(k => merged[k]);
 }
 
 function normalizeRawAccount(acc) {
   const acct = acc?.Account ?? acc?.account ?? acc?.accountDetails ?? acc?.accountInfo ?? acc;
   const summary = acc?.summary ?? acc?.Summary ?? acct?.summary ?? acct?.Summary;
+  const misc = acc?.misc ?? acct?.misc;
   if (!acct || typeof acct !== 'object') return null;
   const accountNumber = pickFirst(acct.accountNumber, acct.accountNo, acct.number, acct.accNumber, acct.maskedAccountNumber, acct.account, acct.accNo, acct.account_id, acct.maskedAccountNo, acc.accountNumber, acc.accountNo, acc.number);
-  const linkedAccRef = pickFirst(acct.linkedAccRef, acct.linkedAccReference, acct.linkedAccountReference, acct.linkReference, acct.linkreferencenumber, acct.linkReferencenumber, acct.linkReferenceNumber, acc.linkedAccRef, acc.linkedAccountReference, acc.linkReferencenumber, acc.linkreferencenumber, acc.linkReferenceNumber);
-  const accType = pickFirst(summary?.Type, summary?.type, summary?.accountType, acct.accountType, acct.acctype, acct.type, acct.account_type, acc.accountType, acc.acctype, acc.type);
-  const ifsc = pickFirst(summary?.ifsc, summary?.IFSC, summary?.ifscCode, acct.ifsc, acct.ifscCode, acct.ifsc_code, acc.ifsc, acc.ifscCode);
-  const branch = pickFirst(summary?.branch, summary?.Branch, acct.branch, acct.branchName, acct.branch_name, acc.branch, acc.branchName);
-  const openingDate = pickFirst(summary?.openingDate, summary?.openDate, summary?.openedDate, summary?.dateOpened, acct.openingDate, acct.openDate, acct.openedDate, acct.dateOpened, acc.openingDate, acc.openDate, acc.openedDate);
-  const currentBalance = pickFirst(summary?.CurrentBalance, summary?.currentBalance, summary?.balance, acct.currentBalance, acct.balance, acct.availableBalance, acct.current_balance, acc.currentBalance, acc.balance, acc.availableBalance);
-  const bank = pickFirst(summary?.Bank, summary?.bank, acct.bank, acct.bankName, acct.bank_name, acct.financialInstitution, acc.bank, acc.bankName);
+  const linkedAccRef = pickFirst(acct.link_reference_number, acct.linkReferenceNumber, acct.linkedAccRef, acct.linkedAccReference, acct.linkedAccountReference, acct.linkReference, acct.linkreferencenumber, acct.linkReferencenumber, acc.link_reference_number, acc.linkReferenceNumber, acc.linkedAccRef, acc.linkedAccountReference, acc.linkReferencenumber, acc.linkreferencenumber, acc.linkReferenceNumber);
+  const accType = pickFirst(summary?.Type, summary?.type, summary?.accountType, misc?.Type, misc?.type, misc?.accountType, acct.accountType, acct.acctype, acct.type, acct.account_type, acc.accountType, acc.acctype, acc.type);
+  const ifsc = pickFirst(summary?.ifsc, summary?.IFSC, summary?.ifscCode, misc?.ifsc, misc?.IFSC, misc?.ifscCode, acct.ifsc, acct.ifscCode, acct.ifsc_code, acc.ifsc, acc.ifscCode);
+  const branch = pickFirst(summary?.branch, summary?.Branch, misc?.branch, misc?.Branch, acct.branch, acct.branchName, acct.branch_name, acc.branch, acc.branchName);
+  const openingDate = pickFirst(summary?.openingDate, summary?.openDate, summary?.openedDate, summary?.dateOpened, misc?.openingDate, misc?.openDate, misc?.openedDate, acct.openingDate, acct.openDate, acct.openedDate, acct.dateOpened, acc.openingDate, acc.openDate, acc.openedDate);
+  const currentBalance = pickFirst(summary?.CurrentBalance, summary?.currentBalance, summary?.balance, misc?.currentBalance, misc?.balance, acct.currentBalance, acct.balance, acct.availableBalance, acct.current_balance, acc.currentBalance, acc.balance, acc.availableBalance);
+  const bank = pickFirst(summary?.Bank, summary?.bank, misc?.Bank, misc?.bank, acct.bank, acct.bankName, acct.bank_name, acct.financialInstitution, acc.bank, acc.bankName);
   return {
     accountNumber: accountNumber || null,
     accountNo: accountNumber || null,
