@@ -698,26 +698,31 @@ function extractRawAccountProfiles(rawData) {
   const candidates = [
     rawData.accountProfiles,
     rawData.accounts,
+    rawData.accountDetails,
     rawData.data && rawData.data.accountProfiles,
     rawData.data && rawData.data.accounts,
-    rawData.profile,
+    rawData.data && rawData.data.accountDetails,
+    rawData.profile ? [rawData.profile] : null,
     rawData.profiles
   ];
   const firstArray = candidates.find(arr => Array.isArray(arr) && arr.length > 0);
   return firstArray || [];
 }
- 
+
 function buildAccountProfileMap(accountProfiles) {
   const map = {};
   (accountProfiles || []).forEach(profile => {
-    const acct = profile.Account || profile.account || profile.accountDetails || {};
+    const acct = profile.Account || profile.account || profile.accountDetails || profile.accountInfo || {};
     const linkedAccRef = pickFirst(
+      acct.linkReferenceNumber,
       acct.linkedAccRef,
       acct.linkedAccReference,
       acct.linkedAccountReference,
+      profile.linkReferenceNumber,
       profile.linkedAccRef,
       profile.linkedAccReference,
       profile.linkreferencenumber,
+      profile.linkReferencenumber,
       acct.linkreference
     );
     const accountNumber = pickFirst(
@@ -725,22 +730,31 @@ function buildAccountProfileMap(accountProfiles) {
       acct.accountNumber,
       acct.accNumber,
       acct.accountNo,
+      acct.maskedAccountNumber,
       profile.accountNumber,
       profile.accountNo
     );
     const key = linkedAccRef || accountNumber;
     if (!key) return;
- 
-    map[key] = {
-      accType: pickFirst(acct.acctype, acct.accountType, profile.summary?.Type, profile.type, acct.type, 'N/A'),
+
+    var accTypeRaw = pickFirst(acct.acctype, acct.accountType, profile.summary?.Type, profile.summary?.type, profile.type, acct.type, 'N/A');
+    const entry = {
+      accType: (accTypeRaw && accTypeRaw !== 'N/A') ? String(accTypeRaw).toUpperCase() : 'N/A',
       accountNumber: accountNumber || 'N/A',
+      accountNo: accountNumber || 'N/A',
       bank: pickFirst(acct.bank, profile.bank, profile.summary?.Bank, profile.summary?.bank, 'N/A'),
-      ifsc: pickFirst(profile.summary?.ifsc, acct.ifsc, profile.ifsc, profile.summary?.IFSC, 'N/A'),
-      branch: pickFirst(profile.summary?.branch, acct.branch, profile.branch, profile.summary?.Branch, 'N/A'),
-      currentBalance: pickFirst(profile.summary?.CurrentBalance, acct.currentBalance, profile.currentBalance, profile.summary?.currentBalance, profile.balance, 0),
-      openingDate: pickFirst(profile.summary?.openingDate, acct.openingDate, profile.openingDate, 'N/A'),
-      holders: extractHolderList(profile)
+      ifsc: pickFirst(profile.summary?.ifsc, profile.summary?.IFSC, acct.ifsc, profile.ifsc, 'N/A'),
+      branch: pickFirst(profile.summary?.branch, profile.summary?.Branch, acct.branch, profile.branch, 'N/A'),
+      currentBalance: pickFirst(profile.summary?.CurrentBalance, profile.summary?.currentBalance, acct.currentBalance, profile.currentBalance, profile.summary?.currentBalance, profile.balance, 0),
+      openingDate: pickFirst(profile.summary?.openingDate, profile.summary?.openingDate, acct.openingDate, profile.openingDate, 'N/A'),
+      holders: extractHolderList(profile),
+      linkedAccRef: linkedAccRef || null
     };
+    map[key] = entry;
+    if (linkedAccRef && linkedAccRef !== key) map[linkedAccRef] = entry;
+    if (accountNumber && accountNumber !== key && accountNumber !== linkedAccRef) map[accountNumber] = entry;
+    if (profile.linkReferenceNumber && map[profile.linkReferenceNumber] === undefined) map[profile.linkReferenceNumber] = entry;
+    if (acct.linkReferenceNumber && map[acct.linkReferenceNumber] === undefined) map[acct.linkReferenceNumber] = entry;
   });
   return map;
 }
@@ -815,7 +829,7 @@ function renderBankStatementsUI(bankAccountMap, totalTransactions, includeExtend
     accounts.forEach((account, accIdx) => {
       const balance = account.latestBalance ? '₹' + parseFloat(account.latestBalance).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2}) : 'N/A';
       const txnCount = account.transactions.length;
-      const openedDate = account.openingDate && account.openingDate !== 'N/A' ? new Date(account.openingDate).toLocaleDateString('en-IN') : 'N/A';
+      const openedDate = (account.openingDate && account.openingDate !== 'N/A' && account.openingDate !== '—') ? (function(d) { try { var x = new Date(d); return isNaN(x.getTime()) ? account.openingDate : x.toLocaleDateString('en-IN'); } catch(e) { return account.openingDate; } })(account.openingDate) : (account.openingDate === '—' ? '—' : 'N/A');
       
       h += '<tr onclick="toggleDropdown(\\'bank_' + bankIdx + '_acc_' + accIdx + '\\')">';
       h += '<td style="font-weight: 600; font-family: monospace;">' + account.accountNum + '</td>';
@@ -2082,26 +2096,27 @@ function extractRawAccounts(rawData) {
 
 function normalizeRawAccount(acc) {
   const acct = acc?.Account ?? acc?.account ?? acc?.accountDetails ?? acc?.accountInfo ?? acc;
+  const summary = acc?.summary ?? acc?.Summary ?? acct?.summary ?? acct?.Summary;
   if (!acct || typeof acct !== 'object') return null;
   const accountNumber = pickFirst(acct.accountNumber, acct.accountNo, acct.number, acct.accNumber, acct.maskedAccountNumber, acct.account, acct.accNo, acct.account_id, acct.maskedAccountNo, acc.accountNumber, acc.accountNo, acc.number);
   const linkedAccRef = pickFirst(acct.linkedAccRef, acct.linkedAccReference, acct.linkedAccountReference, acct.linkReference, acct.linkreferencenumber, acct.linkReferencenumber, acct.linkReferenceNumber, acc.linkedAccRef, acc.linkedAccountReference, acc.linkReferencenumber, acc.linkreferencenumber, acc.linkReferenceNumber);
-  const accType = pickFirst(acct.accountType, acct.acctype, acct.type, acct.account_type, acct.accountType, acc.accountType, acc.acctype, acc.type);
-  const ifsc = pickFirst(acct.ifsc, acct.ifscCode, acct.ifsc_code, acc.ifsc, acc.ifscCode);
-  const branch = pickFirst(acct.branch, acct.branchName, acct.branch_name, acc.branch, acc.branchName);
-  const openingDate = pickFirst(acct.openingDate, acct.openDate, acct.openedDate, acct.dateOpened, acc.openingDate, acc.openDate, acc.openedDate);
-  const currentBalance = pickFirst(acct.currentBalance, acct.balance, acct.availableBalance, acct.current_balance, acc.currentBalance, acc.balance, acc.availableBalance);
-  const bank = pickFirst(acct.bank, acct.bankName, acct.bank_name, acct.financialInstitution, acc.bank, acc.bankName);
+  const accType = pickFirst(summary?.Type, summary?.type, summary?.accountType, acct.accountType, acct.acctype, acct.type, acct.account_type, acc.accountType, acc.acctype, acc.type);
+  const ifsc = pickFirst(summary?.ifsc, summary?.IFSC, summary?.ifscCode, acct.ifsc, acct.ifscCode, acct.ifsc_code, acc.ifsc, acc.ifscCode);
+  const branch = pickFirst(summary?.branch, summary?.Branch, acct.branch, acct.branchName, acct.branch_name, acc.branch, acc.branchName);
+  const openingDate = pickFirst(summary?.openingDate, summary?.openDate, summary?.openedDate, summary?.dateOpened, acct.openingDate, acct.openDate, acct.openedDate, acct.dateOpened, acc.openingDate, acc.openDate, acc.openedDate);
+  const currentBalance = pickFirst(summary?.CurrentBalance, summary?.currentBalance, summary?.balance, acct.currentBalance, acct.balance, acct.availableBalance, acct.current_balance, acc.currentBalance, acc.balance, acc.availableBalance);
+  const bank = pickFirst(summary?.Bank, summary?.bank, acct.bank, acct.bankName, acct.bank_name, acct.financialInstitution, acc.bank, acc.bankName);
   return {
     accountNumber: accountNumber || null,
     accountNo: accountNumber || null,
     linkedAccRef: linkedAccRef || null,
-    accType: (accType && String(accType).toUpperCase() !== 'N/A') ? String(accType).toUpperCase() : 'N/A',
-    ifsc: ifsc || 'N/A',
-    branch: branch || 'N/A',
-    openingDate: openingDate || 'N/A',
+    accType: (accType && String(accType).trim() && String(accType).toUpperCase() !== 'N/A') ? String(accType).toUpperCase() : 'N/A',
+    ifsc: (ifsc && String(ifsc).trim()) ? ifsc : 'N/A',
+    branch: (branch && String(branch).trim()) ? branch : 'N/A',
+    openingDate: (openingDate && String(openingDate).trim()) ? openingDate : 'N/A',
     currentBalance: currentBalance,
     holders: extractHolderList(acc),
-    bank: bank || 'N/A'
+    bank: (bank && String(bank).trim()) ? bank : 'N/A'
   };
 }
 
@@ -2199,7 +2214,7 @@ function buildSyntheticAccountMapFromTransactions(transactions) {
     const linkRef = pickFirst(txn.linkReferenceNumber, txn.linkedAccRef, txn.linkedAccountReference) || '';
     const key = bank + '|' + linkRef;
     if (!byKey[key]) {
-      byKey[key] = { bank: bank, linkRef: linkRef, txns: [], minDate: null, latestBalance: null, latestBalanceTs: null, accountNumber: null, ifsc: null, accType: null };
+      byKey[key] = { bank: bank, linkRef: linkRef, txns: [], minDate: null, latestBalance: null, latestBalanceTs: null, accountNumber: null, ifsc: null, accType: null, openingDateFromApi: null };
     }
     const rec = byKey[key];
     rec.txns.push(txn);
@@ -2212,16 +2227,19 @@ function buildSyntheticAccountMapFromTransactions(transactions) {
       rec.latestBalanceTs = ts;
     }
     if (!rec.accountNumber) rec.accountNumber = pickFirst(txn.accountNumber, txn.accountNo, txn.maskedAccountNumber, txn.maskedAccountNo, txn.account, txn.accNumber);
-    if (!rec.ifsc) rec.ifsc = pickFirst(txn.ifsc, txn.ifscCode);
-    var inferred = inferAccountTypeFromTxn(txn);
-    if ((!rec.accType || rec.accType === 'N/A') && inferred && inferred !== 'N/A') rec.accType = inferred;
+    if (!rec.ifsc) rec.ifsc = pickFirst(txn.ifsc, txn.ifscCode, txn.ifsc_code, txn.IFSC);
+    if (!rec.accType) rec.accType = pickFirst(txn.accountType, txn.acctype, txn.accType, txn.account_type, txn.fiType);
+    if (!rec.openingDateFromApi) rec.openingDateFromApi = pickFirst(txn.openingDate, txn.openDate, txn.accountOpenedDate, txn.openedDate, txn.accountOpeningDate, txn.dateOpened);
   });
   const map = {};
   const keys = Object.keys(byKey);
   keys.forEach(k => {
     const rec = byKey[k];
-    var displayAccountNum = rec.accountNumber || (rec.linkRef ? maskAccountDisplay(rec.linkRef) : null) || ('Acc_' + rec.txns.length);
-    var openingDate = rec.minDate ? new Date(rec.minDate).toISOString().split('T')[0] : 'N/A';
+    var displayAccountNum = (rec.accountNumber && String(rec.accountNumber).trim() !== '') ? rec.accountNumber : '—';
+    var openingDateStr = (rec.openingDateFromApi && String(rec.openingDateFromApi).trim() !== '') ? rec.openingDateFromApi : null;
+    var openingDate = openingDateStr ? (function(d) { try { var x = new Date(d); return isNaN(x.getTime()) ? null : x.toISOString().split('T')[0]; } catch(e) { return null; } })(openingDateStr) : null;
+    if (!openingDate && rec.minDate) openingDate = new Date(rec.minDate).toISOString().split('T')[0];
+    if (!openingDate) openingDate = '—';
     if (rec.latestBalance === null) {
       var sortedByDate = rec.txns.slice().sort((a, b) => new Date(getTxnDateValue(b) || 0) - new Date(getTxnDateValue(a) || 0));
       for (var i = 0; i < sortedByDate.length; i++) {
@@ -2233,9 +2251,9 @@ function buildSyntheticAccountMapFromTransactions(transactions) {
       accountNumber: displayAccountNum,
       accountNo: displayAccountNum,
       linkedAccRef: rec.linkRef || null,
-      accType: (rec.accType && rec.accType !== 'N/A') ? rec.accType : 'N/A',
-      ifsc: (rec.ifsc && rec.ifsc !== '') ? rec.ifsc : 'N/A',
-      branch: 'N/A',
+      accType: (rec.accType && String(rec.accType).trim() !== '') ? String(rec.accType).toUpperCase() : '—',
+      ifsc: (rec.ifsc && String(rec.ifsc).trim() !== '') ? rec.ifsc : '—',
+      branch: '—',
       openingDate: openingDate,
       currentBalance: rec.latestBalance,
       holders: [],
@@ -2246,7 +2264,7 @@ function buildSyntheticAccountMapFromTransactions(transactions) {
   });
   if (keys.length === 1) {
     const only = byKey[keys[0]];
-    var singleDisplay = only.accountNumber || (only.linkRef ? maskAccountDisplay(only.linkRef) : null) || 'Acc';
+    var singleDisplay = (only.accountNumber && String(only.accountNumber).trim() !== '') ? only.accountNumber : '—';
     var singleBalance = only.latestBalance;
     if (singleBalance === null) {
       var sorted = only.txns.slice().sort((a, b) => new Date(getTxnDateValue(b) || 0) - new Date(getTxnDateValue(a) || 0));
@@ -2255,14 +2273,18 @@ function buildSyntheticAccountMapFromTransactions(transactions) {
         if (sb !== null) { singleBalance = sb; break; }
       }
     }
+    var singleOpenStr = (only.openingDateFromApi && String(only.openingDateFromApi).trim() !== '') ? only.openingDateFromApi : null;
+    var singleOpen = singleOpenStr ? (function(d) { try { var x = new Date(d); return isNaN(x.getTime()) ? null : x.toISOString().split('T')[0]; } catch(e) { return null; } })(singleOpenStr) : null;
+    if (!singleOpen && only.minDate) singleOpen = new Date(only.minDate).toISOString().split('T')[0];
+    if (!singleOpen) singleOpen = '—';
     map['__singleAccount'] = {
       accountNumber: singleDisplay,
       accountNo: singleDisplay,
       linkedAccRef: only.linkRef || null,
-      accType: (only.accType && only.accType !== 'N/A') ? only.accType : 'N/A',
-      ifsc: (only.ifsc && only.ifsc !== '') ? only.ifsc : 'N/A',
-      branch: 'N/A',
-      openingDate: only.minDate ? new Date(only.minDate).toISOString().split('T')[0] : 'N/A',
+      accType: (only.accType && String(only.accType).trim() !== '') ? String(only.accType).toUpperCase() : '—',
+      ifsc: (only.ifsc && String(only.ifsc).trim() !== '') ? only.ifsc : '—',
+      branch: '—',
+      openingDate: singleOpen,
       currentBalance: singleBalance,
       holders: [],
       bank: only.bank
@@ -2270,7 +2292,11 @@ function buildSyntheticAccountMapFromTransactions(transactions) {
   }
   return map;
 }
- 
+
+function buildRawAccountMapFromTransactionsOnly(transactions) {
+  return buildSyntheticAccountMapFromTransactions(transactions);
+}
+
 function buildBankAccountMap(allTransactions, accountMap, fallbackHolderMap, defaultHolder) {
   const bankAccountMap = {};
   (allTransactions || []).forEach(txn => {
@@ -2361,7 +2387,7 @@ function renderBankStatementsUI(bankAccountMap, totalTransactions, includeExtend
     accounts.forEach((account, accIdx) => {
       const balance = account.latestBalance ? '₹' + parseFloat(account.latestBalance).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2}) : 'N/A';
       const txnCount = account.transactions.length;
-      const openedDate = account.openingDate && account.openingDate !== 'N/A' ? new Date(account.openingDate).toLocaleDateString('en-IN') : 'N/A';
+      const openedDate = (account.openingDate && account.openingDate !== 'N/A' && account.openingDate !== '—') ? (function(d) { try { var x = new Date(d); return isNaN(x.getTime()) ? account.openingDate : x.toLocaleDateString('en-IN'); } catch(e) { return account.openingDate; } })(account.openingDate) : (account.openingDate === '—' ? '—' : 'N/A');
  
       h += '<tr onclick="toggleDropdown(\\'bank_' + bankIdx + '_acc_' + accIdx + '\\')">';
       h += '<td style="font-weight: 600; font-family: monospace;">' + account.accountNum + '</td>';
@@ -2477,7 +2503,7 @@ async function fetchBankStatements(useAnalytics) {
  
       if (res.ok && respData.data) {
         const rawData = respData.data;
-        let rawAccountMap = buildRawAccountMap(rawData);
+        var rawAccountMap = buildRawAccountMap(rawData);
         const rawTransactions = extractRawTransactions(rawData, rawAccountMap);
 
         if (!rawTransactions || rawTransactions.length === 0) {
@@ -2486,24 +2512,7 @@ async function fetchBankStatements(useAnalytics) {
         }
 
         if (Object.keys(rawAccountMap).length === 0) {
-          rawAccountMap = buildSyntheticAccountMapFromTransactions(rawTransactions);
-        } else {
-          const synthetic = buildSyntheticAccountMapFromTransactions(rawTransactions);
-          Object.keys(synthetic).forEach(k => {
-            if (k === '__singleAccount' || !rawAccountMap[k]) rawAccountMap[k] = synthetic[k];
-            else {
-              var raw = rawAccountMap[k];
-              rawAccountMap[k] = {
-                ...raw,
-                accountNumber: raw.accountNumber || synthetic[k].accountNumber,
-                accountNo: raw.accountNo || synthetic[k].accountNo,
-                openingDate: raw.openingDate || synthetic[k].openingDate,
-                currentBalance: raw.currentBalance != null ? raw.currentBalance : synthetic[k].currentBalance,
-                ifsc: (raw.ifsc && raw.ifsc !== 'N/A') ? raw.ifsc : (synthetic[k].ifsc || raw.ifsc),
-                accType: (raw.accType && raw.accType !== 'N/A') ? raw.accType : (synthetic[k].accType || raw.accType)
-              };
-            }
-          });
+          rawAccountMap = buildRawAccountMapFromTransactionsOnly(rawTransactions);
         }
 
         const bankAccountMap = buildBankAccountMap(rawTransactions, rawAccountMap, aaHolderMap, defaultHolder);
